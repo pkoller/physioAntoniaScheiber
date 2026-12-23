@@ -256,36 +256,64 @@
     }, { threshold: 0.15, rootMargin: '0px 0px -40px 0px' });
 
     revealTargets.forEach(el => revealObserver.observe(el));
+  }
 
-    // ===== NAV ACTIVE SECTION =====
-    // Observe the whole <section>, not just the small anchor target it
-    // scrolls to — a nav click lands the anchor right under the sticky
-    // header, which sits outside a narrow "currently in view" band and
-    // would otherwise never light up.
-    const navLinks = Array.from(document.querySelectorAll('.sidebar .nav__link'));
-    const linkForSection = new WeakMap();
+  // ===== NAV ACTIVE SECTION =====
+  // The active link is the last one whose anchor has scrolled above a line
+  // in the upper part of the viewport. It depends on the scroll position
+  // only, so scrolling up and down give the same result. It measures the
+  // anchors rather than the <section>s, because the "Über mich" anchor (the
+  // divider photo) starts inside the section above.
+  const navItems = Array.from(document.querySelectorAll('.sidebar .nav__link'))
+    .map(link => ({ link, target: document.querySelector(link.getAttribute('href')) }))
+    .filter(item => item.target);
 
-    navLinks.forEach(link => {
-      const target = document.querySelector(link.getAttribute('href'));
-      const section = target && target.closest('section');
-      if (section) linkForSection.set(section, link);
-    });
+  if (navItems.length) {
+    const setActive = active => {
+      navItems.forEach(({ link }) => link.classList.toggle('is-active', link === active));
+    };
 
-    const sectionObserver = new IntersectionObserver(entries => {
-      entries.forEach(entry => {
-        if (!entry.isIntersecting) return;
-        const link = linkForSection.get(entry.target);
-        if (!link) return;
-        navLinks.forEach(l => l.classList.remove('is-active'));
-        link.classList.add('is-active');
+    const updateActive = () => {
+      // Below the 6rem scroll-margin a click lands on, but capped so that on
+      // tall screens the next section's anchor isn't above the line as well
+      const line = Math.min(window.innerHeight * 0.4, 300);
+      let active = null;
+      navItems.forEach(({ link, target }) => {
+        if (target.getBoundingClientRect().top <= line) active = link;
       });
-    }, { rootMargin: '-72px 0px -55% 0px' });
+      // The last section may be too short to ever reach the line
+      const atBottom = window.innerHeight + window.scrollY >= html.scrollHeight - 2;
+      if (atBottom && window.scrollY > 0) active = navItems[navItems.length - 1].link;
+      setActive(active);
+    };
 
-    navLinks.forEach(link => {
-      const target = document.querySelector(link.getAttribute('href'));
-      const section = target && target.closest('section');
-      if (section) sectionObserver.observe(section);
+    // A clicked link lights up at once and stays lit until its smooth scroll
+    // has come to rest, or the visitor takes over scrolling.
+    let clickTimer = null;
+    const releaseClick = () => {
+      clearTimeout(clickTimer);
+      clickTimer = null;
+    };
+    const holdClick = () => {
+      clearTimeout(clickTimer);
+      clickTimer = setTimeout(releaseClick, 150);
+    };
+
+    navItems.forEach(({ link }) => {
+      link.addEventListener('click', () => {
+        setActive(link);
+        holdClick();
+      });
     });
+    ['wheel', 'touchmove'].forEach(type => {
+      window.addEventListener(type, releaseClick, { passive: true });
+    });
+    window.addEventListener('scroll', () => {
+      if (clickTimer) holdClick();
+      else updateActive();
+    }, { passive: true });
+    window.addEventListener('resize', updateActive);
+    updateActive();
   }
 
   // ===== FAB: only show once the hero call buttons have scrolled away =====
